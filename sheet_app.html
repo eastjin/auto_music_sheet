@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>악보 마디 자동 넘김</title>
+<style>
+  [hidden]{display:none!important}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#2b2b2b;color:#eee;min-height:100vh}
+  /* 상단 막대: 파일 / 편집 또는 재생 / 쪽 이동 */
+  #top{position:sticky;top:0;z-index:10;background:#111;border-bottom:1px solid #333}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px}
+  .section{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 8px;border-left:1px solid #333}
+  .section:first-child{border-left:none}
+  .caption{font-size:12px;color:#888;margin-right:2px}
+  button{padding:6px 10px;border-radius:4px;border:1px solid #555;background:#2a2a2a;color:#eee;cursor:pointer}
+  button:hover{background:#3a3a3a}
+  button.on{background:#f57c00;border-color:#f57c00;color:#000;font-weight:bold}
+  input[type=number]{width:64px;padding:4px}
+  label{font-size:14px}
+  #status{padding:4px 12px;font-size:16px;font-weight:bold;color:#ffd54a;background:#1a1a1a}
+  #help{padding:4px 12px;font-size:13px;color:#bbb;background:#1a1a1a;border-bottom:1px solid #333}
+  /* 악보 */
+  #drop{min-height:70vh;padding:8px}
+  #empty{padding:40px;text-align:center;color:#aaa;font-size:16px;border:2px dashed #666;border-radius:10px;margin:20px}
+  #stage{position:relative;width:max-content;margin:0 auto;background:#fff}
+  #cv{display:block}
+  #ov{position:absolute;left:0;top:0;touch-action:none}
+  /* 마디 표시: 기본 파랑, 선택 빨강, 도돌이/괄호는 색으로 구분 */
+  .mb{position:absolute;box-sizing:border-box;border:1px solid rgba(0,120,255,.9);background:rgba(0,120,255,.08);pointer-events:none;font:bold 13px sans-serif;color:#0050c0}
+  .mb.sel{border:2px solid #e00;background:rgba(255,0,0,.18);color:#c00}
+  .mb.rs{border:3px solid #00a040;background:rgba(0,160,64,.22)}
+  .mb.re{border-right:3px solid #9a00c8}
+  .mb.rs.re{border:3px solid #00a040;border-right:3px solid #9a00c8}
+  .mb.v1{outline:3px dashed #e69500;outline-offset:-4px}
+  .mb.v2{outline:3px dashed #1b7ce0;outline-offset:-4px}
+  .hl{position:absolute;box-sizing:border-box;background:rgba(255,200,0,.45);border:2px solid #f57c00;border-radius:3px;pointer-events:none}
+  .drag{position:absolute;box-sizing:border-box;border:2px dashed #0a0;background:rgba(0,200,0,.15);pointer-events:none}
+</style>
+</head>
+<body>
+
+<div id="top">
+  <!-- 1. 파일 -->
+  <div class="section">
+    <span class="caption">파일</span>
+    <input type="file" id="pdfFile" accept="application/pdf">
+    <button id="reextract" hidden>자동 추출 다시</button>
+    <button id="exportBtn" hidden>JSON 저장</button>
+    <button id="importBtn" hidden>JSON 불러오기</button>
+    <input type="file" id="jsonFile" accept="application/json" hidden>
+  </div>
+
+  <!-- 2. 편집 모드 -->
+  <div id="editTools" class="row" hidden>
+    <div class="section">
+      <span class="caption">도구</span>
+      <button data-tool="select">선택</button>
+      <button data-tool="split">나누기</button>
+      <button data-tool="add">마디 추가</button>
+      <button data-tool="row">줄 지정</button>
+    </div>
+    <div class="section">
+      <span class="caption">표시</span>
+      <button data-tool="rs">도돌이 시작 |:</button>
+      <button data-tool="re">도돌이 끝 :|</button>
+      <button data-tool="v1">1번 괄호</button>
+      <button data-tool="v2">2번 괄호</button>
+    </div>
+    <div class="section">
+      <span class="caption">선택한 마디</span>
+      <button id="delBtn">삭제</button>
+      <button id="mergeBtn">앞과 합치기</button>
+      <button id="undoBtn">실행취소</button>
+    </div>
+  </div>
+
+  <!-- 3. 재생 모드 -->
+  <div id="play" class="row" hidden>
+    <div class="section">
+      <span class="caption">재생</span>
+      <label>BPM <input id="bpm" type="number" value="100" min="20" max="300"></label>
+      <label>박/마디 <input id="beats" type="number" value="4" min="1" max="12"></label>
+      <label><input type="checkbox" id="met"> 메트로놈</label>
+    </div>
+    <div class="section">
+      <button id="toggle">시작</button>
+      <button id="reset">처음으로</button>
+      <button id="pm">◀ 마디</button>
+      <button id="nm">마디 ▶</button>
+    </div>
+  </div>
+
+  <!-- 공통: 모드 전환 / 쪽 이동 -->
+  <div class="row">
+    <button id="modeBtn" hidden>재생 모드로</button>
+    <span id="pager" hidden class="section">
+      <button id="prev">◀ 쪽</button>
+      <span id="pageInfo"></span>
+      <button id="next">쪽 ▶</button>
+    </span>
+  </div>
+
+  <div id="info"></div>
+  <div id="help"></div>
+</div>
+
+<div id="drop">
+  <div id="empty">PDF를 여기에 끌어다 놓거나 위에서 여세요</div>
+  <div id="stage" hidden>
+    <canvas id="cv"></canvas>
+    <div id="ov"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+// 악보 마디 추출 핵심 로직 (브라우저/Node 공용). Python extract_measures.py와 같은 규칙.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.SheetCore = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  const MIN_MEASURE_PT = 30;   // 이보다 좁은 마디는 가짜 마디선으로 보고 앞 마디에 합침
+  const MAX_BAR_RATIO = 0.4;   // 쪽 높이의 40%보다 긴 세로선은 페이지 테두리
+
+  function mul(m, n) {
+    return [
+      m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3],
+      m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3],
+      m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5],
+    ];
+  }
+
+  // pdf.js 연산 목록 -> 장치 좌표(쪽 좌상단 기준, 단위 pt)의 선분과 사각형
+  function collectSegments(opList, OPS, viewport) {
+    const lines = [];   // [x0,y0,x1,y1]
+    const rects = [];   // [x0,y0,x1,y1] (정규화된 사각형)
+    let ctm = [1, 0, 0, 1, 0, 0];
+    const stack = [];
+    const toDev = (x, y) => {
+      const px = ctm[0] * x + ctm[2] * y + ctm[4];
+      const py = ctm[1] * x + ctm[3] * y + ctm[5];
+      return viewport.convertToViewportPoint(px, py);
+    };
+    const fns = opList.fnArray, args = opList.argsArray;
+    for (let i = 0; i < fns.length; i++) {
+      const f = fns[i], a = args[i];
+      if (f === OPS.save) stack.push(ctm.slice());
+      else if (f === OPS.restore) { if (stack.length) ctm = stack.pop(); }
+      else if (f === OPS.transform) ctm = mul(a, ctm);
+      else if (f === OPS.constructPath) {
+        const ops = a[0], c = a[1];
+        let k = 0, start = null, cur = null;
+        for (const op of ops) {
+          if (op === OPS.moveTo) {
+            cur = start = [c[k], c[k + 1]]; k += 2;
+          } else if (op === OPS.lineTo) {
+            const nx = [c[k], c[k + 1]]; k += 2;
+            if (cur) lines.push([...toDev(...cur), ...toDev(...nx)]);
+            cur = nx;
+          } else if (op === OPS.curveTo) { k += 6; cur = [c[k - 2], c[k - 1]]; }
+          else if (op === OPS.curveTo2 || op === OPS.curveTo3) { k += 4; cur = [c[k - 2], c[k - 1]]; }
+          else if (op === OPS.closePath) {
+            if (cur && start) lines.push([...toDev(...cur), ...toDev(...start)]);
+            cur = start;
+          } else if (op === OPS.rectangle) {
+            const x = c[k], y = c[k + 1], w = c[k + 2], h = c[k + 3]; k += 4;
+            const p1 = toDev(x, y), p2 = toDev(x + w, y + h);
+            rects.push([Math.min(p1[0], p2[0]), Math.min(p1[1], p2[1]), Math.max(p1[0], p2[0]), Math.max(p1[1], p2[1])]);
+          }
+        }
+      }
+    }
+    return { lines, rects };
+  }
+
+  // 세로 마디선 후보 [x, y0, y1]: 세로 선 + 아주 얇은 세로 사각형
+  function verticalSegments({ lines, rects }) {
+    const segs = [];
+    for (const [x0, y0, x1, y1] of lines) {
+      if (Math.abs(x0 - x1) < 0.5 && Math.abs(y0 - y1) > 2) segs.push([x0, Math.min(y0, y1), Math.max(y0, y1)]);
+    }
+    for (const [ax, ay, bx, by] of rects) {
+      if (bx - ax < 1.5 && by - ay > 2) segs.push([(ax + bx) / 2, ay, by]);
+    }
+    return segs;
+  }
+
+  function staffLineYs({ lines }) {
+    const ys = new Set();
+    for (const [x0, y0, x1, y1] of lines) {
+      if (Math.abs(y0 - y1) < 0.5 && Math.abs(x0 - x1) >= 150) ys.add(Math.round(y0 * 100) / 100);
+    }
+    return [...ys].sort((a, b) => a - b);
+  }
+
+  function mergeSameX(segs, gap = 12) {
+    const groups = [];
+    segs.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]).forEach(([x, y0, y1]) => {
+      const g = groups.find(g => Math.abs(g[0] - x) < 0.25 && y0 <= g[2] + gap && y1 >= g[1] - gap);
+      if (g) { g[1] = Math.min(g[1], y0); g[2] = Math.max(g[2], y1); }
+      else groups.push([x, y0, y1]);
+    });
+    return groups;
+  }
+
+  function findSystems(groups, minRatio = 0.6) {
+    if (!groups.length) return [];
+    const lmax = Math.max(...groups.map(g => g[2] - g[1]));
+    const bars = groups.filter(g => g[2] - g[1] >= minRatio * lmax)
+      .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+    const systems = [];
+    for (const [x, y0, y1] of bars) {
+      const s = systems.find(s => Math.abs(s.y0 - y0) < 1.0 && Math.abs(s.y1 - y1) < 1.0);
+      if (s) s.xs.push(x); else systems.push({ y0, y1, xs: [x] });
+    }
+    return systems.map(s => {
+      const xs = [];
+      for (const x of s.xs.sort((a, b) => a - b)) if (!xs.length || x - xs[xs.length - 1] > 1.0) xs.push(x);
+      return { y0: s.y0, y1: s.y1, xs };
+    }).filter(s => s.xs.length >= 2);
+  }
+
+  function snapToStaff(systems, ys, tol = 3.0) {
+    const nearest = v => ys.reduce((best, y) => (best === null || Math.abs(y - v) < Math.abs(best - v) ? y : best), null);
+    const out = [];
+    for (const s of systems) {
+      const top = nearest(s.y0), bot = nearest(s.y1);
+      if (top === null || bot === null) continue;
+      if (Math.abs(top - s.y0) <= tol && Math.abs(bot - s.y1) <= tol) out.push({ ...s, y0: top, y1: bot });
+    }
+    return out.sort((a, b) => a.y0 - b.y0);
+  }
+
+  function cleanXs(input) {
+    const xs = input.slice();
+    let i = 1;
+    while (i < xs.length - 1) {
+      if (xs[i + 1] - xs[i] < MIN_MEASURE_PT) xs.splice(i, 1); else i++;
+    }
+    while (xs.length >= 3 && xs[xs.length - 1] - xs[xs.length - 2] < MIN_MEASURE_PT) xs.splice(xs.length - 2, 1);
+    return xs;
+  }
+
+  // 한 쪽의 마디 목록 (정규화 좌표)
+  function marksForPage(pageNo, segs, W, H) {
+    let systems = [];
+    for (const gap of [12, 30]) {   // 기본 12pt, 줄이 없으면 30pt로 재시도 (Python과 동일)
+      const groups = mergeSameX(segs.verticals, gap).filter(g => g[2] - g[1] <= MAX_BAR_RATIO * H);
+      systems = snapToStaff(findSystems(groups), segs.staffYs);
+      if (systems.length) break;
+    }
+    const marks = [];
+    for (const s of systems) {
+      s.xs = cleanXs(s.xs);
+      for (let i = 0; i < s.xs.length - 1; i++) {
+        marks.push({
+          p: pageNo,
+          x: +(s.xs[i] / W).toFixed(5), y: +(s.y0 / H).toFixed(5),
+          xe: +(s.xs[i + 1] / W).toFixed(5), ye: +(s.y1 / H).toFixed(5),
+        });
+      }
+    }
+    return marks;
+  }
+
+  // 쪽 하나 분석: pdf.js page 객체 사용
+  async function extractPage(page, OPS, pageNo) {
+    const viewport = page.getViewport({ scale: 1 });
+    const opList = await page.getOperatorList();
+    const parsed = collectSegments(opList, OPS, viewport);
+    const segs = { verticals: verticalSegments(parsed), staffYs: staffLineYs(parsed) };
+    return marksForPage(pageNo, segs, viewport.width, viewport.height);
+  }
+
+
+  // 사용자가 드래그로 지정한 한 줄(box, pt 단위) 안에서 마디선을 찾아 마디를 나눈다.
+  // 보표 구조와 상관없이, 줄 높이의 절반 이상을 덮는 세로선을 마디선으로 본다.
+  function splitRow(segs, box, pageNo, W0, H0) {
+    const inside = segs.verticals.filter(([x, y0, y1]) =>
+      x > box.x0 + 0.5 && x < box.x1 - 0.5 && y1 > box.y0 && y0 < box.y1);
+    const groups = mergeSameX(inside, 40);
+    const height = box.y1 - box.y0;
+    const xs = [box.x0];
+    for (const [x, g0, g1] of groups.sort((a, b) => a[0] - b[0])) {
+      const cover = Math.min(g1, box.y1) - Math.max(g0, box.y0);
+      if (cover >= 0.5 * height) xs.push(x);
+    }
+    xs.push(box.x1);
+    const uniq = [];
+    for (const x of xs) if (!uniq.length || x - uniq[uniq.length - 1] > 1.0) uniq.push(x);
+    const marks = [];
+    for (let i = 0; i < uniq.length - 1; i++) {
+      if (uniq[i + 1] - uniq[i] < MIN_MEASURE_PT) continue;
+      marks.push({
+        p: pageNo,
+        x: +(uniq[i] / W0).toFixed(5), y: +(box.y0 / H0).toFixed(5),
+        xe: +(uniq[i + 1] / W0).toFixed(5), ye: +(box.y1 / H0).toFixed(5),
+      });
+    }
+    return marks;
+  }
+
+  // 쪽 하나의 선 정보(캐시용)
+  async function segmentsForPage(page, OPS) {
+    const viewport = page.getViewport({ scale: 1 });
+    const parsed = collectSegments(await page.getOperatorList(), OPS, viewport);
+    return { verticals: verticalSegments(parsed), staffYs: staffLineYs(parsed), W0: viewport.width, H0: viewport.height };
+  }
+
+  return { splitRow, segmentsForPage, collectSegments, verticalSegments, staffLineYs, mergeSameX, findSystems, snapToStaff, marksForPage, extractPage, MIN_MEASURE_PT };
+});
+
+</script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+/* ============================================================
+   1. 공통 상태와 도우미
+   ============================================================ */
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), ov = $('ov'), info = $('info');
+const STORE = 'sheet-marks-v3:';
+
+const HELP = {
+  select: '선택: 마디를 클릭하면 빨갛게 선택됩니다. 삭제·합치기는 선택한 마디에 적용됩니다.',
+  split:  '나누기: 마디 안의 원하는 지점을 클릭하면 그 자리에서 마디가 둘로 나뉩니다.',
+  add:    '마디 추가: 빈 영역을 드래그하면 새 마디 하나가 만들어집니다.',
+  row:    '줄 지정: 악보의 한 줄을 드래그로 감싸면, 그 안의 마디선을 찾아 마디를 자동으로 나눕니다.',
+  rs:     '도돌이 시작: 반복이 시작되는 마디를 클릭합니다. 다시 누르면 꺼집니다.',
+  re:     '도돌이 끝: 반복이 끝나는 마디를 클릭합니다. 재생 시 시작 지점으로 돌아가 한 번 더 연주합니다.',
+  v1:     '1번 괄호: 첫 번째 연주에만 들어가는 마디를 클릭합니다.',
+  v2:     '2번 괄호: 두 번째 연주에만 들어가는 마디를 클릭합니다.',
+};
+
+let pdf = null, key = '', pageNum = 1, W = 0, H = 0;
+let marks = [];                 // [{p,x,y,xe,ye, rs?,re?,v?}] 읽는 순서
+let history = [];
+let mode = 'edit';
+let tool = 'select';
+let selected = null;
+let seq = [];                   // 재생 순서 (marks 인덱스)
+let curPos = -1, curMeasure = -1;
+let baseBeats = 0, startT = 0, running = false, lastBeat = -1;
+let renderTask = null, renderId = 0;
+let pointerStart = null, dragEl = null;
+let actx = null;
+const segCache = {};
+
+const boxOf = m => ({ x: m.x, y: m.y, w: m.xe - m.x, h: m.ye - m.y });
+const save = () => { if (key) localStorage.setItem(STORE + key, JSON.stringify(marks)); };
+const snapshot = () => { history.push(JSON.stringify(marks)); if (history.length > 100) history.shift(); };
+function place(el, b) {
+  el.style.left = b.x * W + 'px'; el.style.top = b.y * H + 'px';
+  el.style.width = b.w * W + 'px'; el.style.height = b.h * H + 'px';
+}
+
+/* 읽는 순서: 쪽 → 줄(위치가 조금 달라도 같은 줄로 묶음) → 왼쪽에서 오른쪽 */
+function sortMarks() {
+  const byY = marks.slice().sort((a, b) => a.p - b.p || a.y - b.y);
+  const rowOf = new Map();
+  let rowId = -1, lastP = null, lastY = null;
+  for (const m of byY) {
+    if (m.p !== lastP || m.y - lastY > 0.02) { rowId++; lastP = m.p; lastY = m.y; }
+    rowOf.set(m, rowId);
+  }
+  marks.sort((a, b) => a.p - b.p || rowOf.get(a) - rowOf.get(b) || a.x - b.x);
+}
+
+/* ============================================================
+   2. 파일 열기와 추출
+   ============================================================ */
+async function extractAll() {
+  const out = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    out.push(...await SheetCore.extractPage(page, pdfjsLib.OPS, p));
+  }
+  return out;
+}
+
+async function openPdf(file) {
+  pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  key = file.name;
+  pageNum = 1; history = []; selected = null; running = false;
+  baseBeats = 0; curMeasure = -1; curPos = -1;
+  for (const k in segCache) delete segCache[k];
+  const saved = localStorage.getItem(STORE + key);
+  info.textContent = '마디 추출 중...';
+  marks = saved ? JSON.parse(saved) : await extractAll();
+  sortMarks(); save();
+  $('empty').hidden = true; $('stage').hidden = false;
+  ['reextract', 'exportBtn', 'importBtn', 'modeBtn', 'pager'].forEach(id => $(id).hidden = false);
+  setMode('edit');
+  await renderPage();
+  updateInfo();
+}
+
+/* ============================================================
+   3. 화면 그리기
+   ============================================================ */
+async function renderPage() {
+  const id = ++renderId;
+  if (renderTask) { try { renderTask.cancel(); } catch (e) {} }
+  const page = await pdf.getPage(pageNum);
+  if (id !== renderId) return;
+  const base = page.getViewport({ scale: 1 });
+  const cssW = Math.min(window.innerWidth - 16, 900);
+  const vp = page.getViewport({ scale: cssW / base.width });
+  cv.width = vp.width; cv.height = vp.height; W = vp.width; H = vp.height;
+  renderTask = page.render({ canvasContext: ctx, viewport: vp });
+  try { await renderTask.promise; } catch (e) { return; }
+  if (id !== renderId) return;
+  $('pageInfo').textContent = `${pageNum}/${pdf.numPages}쪽`;
+  drawOverlay();
+}
+
+function drawOverlay() {
+  ov.innerHTML = '';
+  ov.style.width = W + 'px'; ov.style.height = H + 'px';
+  if (mode === 'edit') {
+    marks.forEach((m, k) => {
+      if (m.p !== pageNum) return;
+      const d = document.createElement('div');
+      d.className = 'mb' + (m === selected ? ' sel' : '') + (m.rs ? ' rs' : '') + (m.re ? ' re' : '')
+                  + (m.v === 1 ? ' v1' : '') + (m.v === 2 ? ' v2' : '');
+      place(d, boxOf(m));
+      d.textContent = (m.v ? m.v + '. ' : '') + (m.rs ? '|: ' : '') + (k + 1) + (m.re ? ' :|' : '');
+      ov.appendChild(d);
+    });
+  } else if (curMeasure >= 0 && marks[curMeasure] && marks[curMeasure].p === pageNum) {
+    const d = document.createElement('div');
+    d.className = 'hl';
+    place(d, boxOf(marks[curMeasure]));
+    ov.appendChild(d);
+    d.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+/* ============================================================
+   4. 편집 동작
+   ============================================================ */
+function hitTest(nx, ny) {
+  let best = null, bestArea = Infinity;
+  marks.forEach(m => {
+    if (m.p !== pageNum || nx < m.x || nx > m.xe || ny < m.y || ny > m.ye) return;
+    const area = (m.xe - m.x) * (m.ye - m.y);
+    if (area < bestArea) { best = m; bestArea = area; }
+  });
+  return best;
+}
+
+function deleteSelected() {
+  if (!selected) return;
+  snapshot();
+  marks = marks.filter(m => m !== selected);
+  selected = null; save(); afterEdit();
+}
+
+function mergeWithPrev() {
+  if (!selected) return;
+  const idx = marks.indexOf(selected);
+  const prev = marks[idx - 1];
+  if (!prev || prev.p !== selected.p || prev.y !== selected.y) { alert('같은 줄에 앞 마디가 없습니다'); return; }
+  snapshot();
+  prev.xe = selected.xe;
+  prev.re = !!selected.re;
+  marks.splice(idx, 1);
+  selected = prev; save(); afterEdit();
+}
+
+function splitAt(m, cx) {
+  if (cx <= m.x + 0.01 || cx >= m.xe - 0.01) return;
+  snapshot();
+  const right = { p: m.p, x: cx, y: m.y, xe: m.xe, ye: m.ye, re: !!m.re };
+  m.xe = cx; m.re = false;
+  marks.splice(marks.indexOf(m) + 1, 0, right);
+  selected = m; save(); afterEdit();
+}
+
+function toggleFlag(m, flag, value) {
+  snapshot();
+  m[flag] = m[flag] === value ? (typeof value === 'boolean' ? false : 0) : value;
+  selected = m; save(); afterEdit();
+}
+
+function addBox(x0, y0, x1, y1) {
+  snapshot();
+  const nm = { p: pageNum, x: Math.min(x0, x1), y: Math.min(y0, y1), xe: Math.max(x0, x1), ye: Math.max(y0, y1) };
+  marks.push(nm);
+  sortMarks(); selected = nm; save(); afterEdit();
+}
+
+/* 줄 지정: 드래그한 줄 안에서 마디선을 찾아 마디로 나눔 */
+async function addRow(sx, sy, x, y) {
+  if (!pdf) return;
+  info.textContent = '줄 분석 중...';
+  if (!segCache[pageNum]) segCache[pageNum] = await SheetCore.segmentsForPage(await pdf.getPage(pageNum), pdfjsLib.OPS);
+  const sc = segCache[pageNum];
+  const box = {
+    x0: Math.min(sx, x) * sc.W0, x1: Math.max(sx, x) * sc.W0,
+    y0: Math.min(sy, y) * sc.H0, y1: Math.max(sy, y) * sc.H0,
+  };
+  const found = SheetCore.splitRow(sc, box, pageNum, sc.W0, sc.H0);
+  if (!found.length) { alert('이 영역에서 마디선을 찾지 못했습니다. 줄 전체를 조금 넉넉하게 감싸 보세요.'); afterEdit(); return; }
+  snapshot();
+  marks.push(...found);
+  sortMarks(); selected = found[0]; save(); afterEdit();
+}
+
+function afterEdit() { drawOverlay(); updateInfo(); }
+
+function norm(e) {
+  const r = ov.getBoundingClientRect();
+  return [(e.clientX - r.left) / W, (e.clientY - r.top) / H];
+}
+
+ov.addEventListener('pointerdown', e => {
+  if (mode !== 'edit' || !W) return;
+  pointerStart = norm(e);
+});
+
+ov.addEventListener('pointermove', e => {
+  if (!pointerStart || (tool !== 'add' && tool !== 'row')) return;
+  const [x, y] = norm(e);
+  if (!dragEl) { dragEl = document.createElement('div'); dragEl.className = 'drag'; ov.appendChild(dragEl); }
+  place(dragEl, { x: Math.min(pointerStart[0], x), y: Math.min(pointerStart[1], y),
+                  w: Math.abs(x - pointerStart[0]), h: Math.abs(y - pointerStart[1]) });
+});
+
+ov.addEventListener('pointerup', e => {
+  if (!pointerStart || mode !== 'edit') return;
+  const [x, y] = norm(e);
+  const [sx, sy] = pointerStart;
+  pointerStart = null;
+  if (dragEl) { dragEl.remove(); dragEl = null; }
+  const moved = Math.abs(x - sx) > 0.005 || Math.abs(y - sy) > 0.005;
+  const big = Math.abs(x - sx) > 0.01 && Math.abs(y - sy) > 0.01;
+  if (tool === 'add') { if (moved && big) addBox(sx, sy, x, y); return; }
+  if (tool === 'row') { if (moved && big) addRow(sx, sy, x, y); return; }
+
+  const hit = hitTest(x, y);
+  if (tool === 'select') { selected = hit; drawOverlay(); updateInfo(); }
+  else if (tool === 'split' && hit) splitAt(hit, x);
+  else if (tool === 'rs' && hit) toggleFlag(hit, 'rs', true);
+  else if (tool === 're' && hit) toggleFlag(hit, 're', true);
+  else if (tool === 'v1' && hit) toggleFlag(hit, 'v', 1);
+  else if (tool === 'v2' && hit) toggleFlag(hit, 'v', 2);
+});
+
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  $('help').textContent = HELP[t] || '';
+  if (mode === 'edit') updateInfo();
+}
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+$('delBtn').onclick = deleteSelected;
+$('mergeBtn').onclick = mergeWithPrev;
+$('undoBtn').onclick = () => {
+  if (!history.length) return;
+  marks = JSON.parse(history.pop()); selected = null; sortMarks(); save(); afterEdit();
+};
+
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (mode === 'edit') {
+    if (e.key === 'Escape') setTool('select');
+    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
+    else if (e.ctrlKey && e.key === 'z') { e.preventDefault(); $('undoBtn').click(); }
+    return;
+  }
+  if (e.code === 'Space') { e.preventDefault(); toggle(); }
+  else if (e.code === 'ArrowRight') jump(1);
+  else if (e.code === 'ArrowLeft') jump(-1);
+});
+
+/* ============================================================
+   5. 파일 버튼, 쪽 이동, 모드 전환
+   ============================================================ */
+$('pdfFile').onchange = e => { if (e.target.files[0]) openPdf(e.target.files[0]); };
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (f && f.type === 'application/pdf') openPdf(f);
+});
+$('reextract').onclick = async () => {
+  if (!pdf || !confirm('편집한 내용을 버리고 자동 추출을 다시 할까요?')) return;
+  snapshot(); marks = await extractAll(); sortMarks(); selected = null; save(); afterEdit();
+};
+$('exportBtn').onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(marks)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = (key || 'marks') + '.json'; a.click();
+  URL.revokeObjectURL(url);
+};
+$('importBtn').onclick = () => $('jsonFile').click();
+$('jsonFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f || !pdf) return;
+  const data = JSON.parse(await f.text());
+  if (!Array.isArray(data)) { alert('마디 JSON 형식이 아닙니다'); return; }
+  snapshot(); marks = data; sortMarks(); selected = null; save(); afterEdit();
+};
+$('prev').onclick = () => { if (pdf && pageNum > 1) { pageNum--; selected = null; renderPage(); updateInfo(); } };
+$('next').onclick = () => { if (pdf && pageNum < pdf.numPages) { pageNum++; selected = null; renderPage(); updateInfo(); } };
+
+function setMode(m) {
+  mode = m;
+  $('editTools').hidden = m !== 'edit';
+  $('play').hidden = m !== 'play';
+  $('modeBtn').textContent = m === 'edit' ? '재생 모드로' : '편집 모드로';
+  setTool(tool);
+  if (m === 'edit') { running = false; $('toggle').textContent = '시작'; curMeasure = -1; curPos = -1; }
+}
+$('modeBtn').onclick = () => {
+  if (!pdf) return;
+  setMode(mode === 'edit' ? 'play' : 'edit');
+  if (mode === 'play') { buildSeq(); curPos = -1; curMeasure = -1; refresh(); }
+  else renderPage().then(updateInfo);
+  updateInfo();
+};
+
+function updateInfo() {
+  if (mode === 'play') return;
+  const idx = selected ? marks.indexOf(selected) + 1 : 0;
+  info.textContent = `도구: ${HELP[tool] ? document.querySelector(`[data-tool="${tool}"]`).textContent : ''} · 마디 ${marks.length}개 · 선택 ${idx ? '#' + idx : '없음'} · 쪽 ${pageNum}/${pdf ? pdf.numPages : 0}`;
+}
+
+/* ============================================================
+   6. 재생 순서: 도돌이와 괄호
+   ============================================================ */
+// 반복 끝(re) 마디에서 가까운 앞 반복 시작(rs)으로 돌아가 한 번 더 연주.
+// 첫 연주에서는 2번 괄호(v=2)를 건너뛰고, 반복 후에는 1번 괄호(v=1)를 건너뜀.
+function buildSeq() {
+  seq = [];
+  const passed = new Map();
+  let pass = 1;
+  let i = 0, guard = 0;
+  while (i < marks.length && guard++ < 10000) {
+    const m = marks[i];
+    if (pass === 2 && m.v === 1) { i++; continue; }
+    if (pass === 1 && m.v === 2) { i++; continue; }
+    seq.push(i);
+    if (m.re && !passed.get(i)) {
+      passed.set(i, true);
+      let s = i;
+      while (s > 0 && !marks[s].rs) s--;
+      if (!marks[s].rs) s = 0;
+      i = s;
+      pass = 2;
+      continue;
+    }
+    i++;
+  }
+}
+
+/* ============================================================
+   7. 메트로놈과 재생
+   ============================================================ */
+function click(accent) {
+  if (!$('met').checked) return;
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+  const t = actx.currentTime;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.value = accent ? 1500 : 1000;
+  g.gain.setValueAtTime(accent ? 0.6 : 0.35, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  o.connect(g); g.connect(actx.destination);
+  o.start(t); o.stop(t + 0.06);
+}
+
+function bpm() { return Math.max(20, +$('bpm').value || 100); }
+function beatsPer() { return Math.max(1, +$('beats').value || 4); }
+function currentBeats() { return running ? baseBeats + (performance.now() - startT) / 60000 * bpm() : baseBeats; }
+
+function refresh() {
+  if (!pdf || mode !== 'play') return;
+  if (!marks.length) { info.textContent = '마디가 없습니다. 편집 모드에서 추가하세요'; return; }
+  const n = beatsPer();
+  const b = currentBeats();
+  let pos = Math.floor(b / n);
+  if (pos >= seq.length) {
+    running = false; baseBeats = seq.length * n; $('toggle').textContent = '시작';
+    pos = seq.length - 1; info.textContent = '끝';
+  }
+  const idx = seq[pos];
+  if (pos !== curPos) {
+    curPos = pos; curMeasure = idx;
+    if (marks[idx].p !== pageNum) { pageNum = marks[idx].p; renderPage(); }
+    else drawOverlay();
+  }
+  const jumped = pos > 0 && seq[pos] !== seq[pos - 1] + 1;
+  const note = jumped ? `  ↩ 도돌이: ${idx + 1}번 마디로 돌아감` : '';
+  if (running) {
+    const bi = Math.floor(b);
+    if (bi !== lastBeat) { lastBeat = bi; click(bi % n === 0); }
+    info.textContent = `마디 ${idx + 1} · ${Math.floor(b) % n + 1}박 · 연주 ${pos + 1}/${seq.length}${note}`;
+  } else if (info.textContent !== '끝') {
+    info.textContent = `마디 ${idx + 1} · 정지 · 연주 ${pos + 1}/${seq.length}`;
+  }
+}
+
+function loop() { refresh(); if (running) requestAnimationFrame(loop); }
+
+function toggle() {
+  if (running) {
+    baseBeats = currentBeats(); running = false; $('toggle').textContent = '시작'; refresh();
+  } else {
+    buildSeq();
+    if (baseBeats >= seq.length * beatsPer()) baseBeats = 0;
+    startT = performance.now(); running = true; lastBeat = -1;
+    $('toggle').textContent = '일시정지';
+    requestAnimationFrame(loop);
+  }
+}
+$('toggle').onclick = toggle;
+
+function jump(d) {
+  if (!marks.length) return;
+  buildSeq();
+  const n = beatsPer();
+  const cur = Math.max(0, curPos);
+  const t = Math.max(0, Math.min(seq.length - 1, cur + d));
+  baseBeats = t * n;
+  if (running) startT = performance.now();
+  lastBeat = Math.floor(baseBeats) - 1;
+  curPos = -1; refresh();
+}
+$('pm').onclick = () => jump(-1);
+$('nm').onclick = () => jump(1);
+$('reset').onclick = () => { running = false; baseBeats = 0; curPos = -1; curMeasure = -1; $('toggle').textContent = '시작'; buildSeq(); refresh(); };
+function changeTempo() {
+  if (running) { baseBeats = currentBeats(); startT = performance.now(); }
+  curPos = -1; refresh();
+}
+$('bpm').onchange = changeTempo;
+$('beats').onchange = changeTempo;
+
+setTool('select');
+</script>
+</body>
+</html>
