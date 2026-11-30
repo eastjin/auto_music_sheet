@@ -321,7 +321,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs
    ============================================================ */
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d'), ov = $('ov'), info = $('info');
-const APP_VERSION = 'v4.3 · 2026-11-30 22:00';
+const APP_VERSION = 'v4.4 · 2026-11-30 21:50';
 $('ver').textContent = '버전 ' + APP_VERSION;
 let tapStart = null;   // 탭 방식 마디 추가: 시작점
 const STORE = 'sheet-marks-v3:';
@@ -535,6 +535,14 @@ function tapAdd(x, y) {
 ov.addEventListener('pointerdown', e => {
   if (mode !== 'edit' || !W) return;
   pointerStart = norm(e);
+  // 손가락이 overlay 밖으로 나가도 이동 이벤트를 계속 받도록 포인터 고정 (사파리 대응)
+  try { ov.setPointerCapture(e.pointerId); } catch (err) {}
+});
+
+// 사파리가 스크롤 등으로 터치를 가져가면 pointerup 대신 pointercancel이 옴 → 드래그 상태 정리
+ov.addEventListener('pointercancel', () => {
+  pointerStart = null;
+  if (dragEl) { dragEl.remove(); dragEl = null; }
 });
 
 ov.addEventListener('pointermove', e => {
