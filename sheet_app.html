@@ -13,6 +13,14 @@
   #top{flex:none;background:#111;border-bottom:1px solid #333;max-height:55vh;overflow-y:auto;-webkit-overflow-scrolling:touch}
   #bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid #222}
   #toggleTop{font-weight:bold}
+  #inkPop{position:fixed;z-index:50;background:#1d1d1d;border:1px solid #555;border-radius:8px;padding:10px 12px;width:300px;box-shadow:0 6px 20px rgba(0,0,0,.6);font-size:14px}
+  #inkPop .r{display:flex;align-items:center;gap:8px;margin:6px 0}
+  #inkPop .lbl{width:72px;flex:none;color:#ddd}
+  #inkPop .r input[type=range]{flex:1;min-width:0}
+  #inkPop .r input[type=color]{width:56px;height:30px;padding:0;border:none;background:none}
+  #inkPop .val{width:52px;text-align:right;color:#ffd54a;flex:none}
+  #inkPop #inkPrev{display:block;width:100%;height:70px;background:#fff;border-radius:6px;margin-top:6px}
+  #inkPop .hint{font-size:12px;color:#999;margin-top:4px}
   #info{font-size:14px;color:#ffd54a;flex:1 1 auto;min-width:0}
   #ver{font:11px sans-serif;color:#888}
   .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 8px}
@@ -46,6 +54,15 @@
 <body>
 
 <div id="top">
+  <!-- 필기 설정 패널 (⚙ 버튼으로 열고 닫음) -->
+  <div id="inkPop" hidden>
+    <div class="r"><span class="lbl">색</span><input type="color" id="annColor" value="#e60000"></div>
+    <div class="r"><span class="lbl">불투명도</span><input type="range" id="annAlpha" min="10" max="100" value="100"><span class="val" id="alphaVal">100%</span></div>
+    <div class="r"><span class="lbl">굵기</span><input type="range" id="annSize" min="1" max="12" value="3"><span class="val" id="sizeVal">3px</span></div>
+    <div class="r"><span class="lbl">기호 크기</span><input type="range" id="stampSize" min="50" max="200" step="10" value="100"><span class="val" id="stampVal">100%</span></div>
+    <svg id="inkPrev" width="276" height="70" viewBox="0 0 276 70"></svg>
+    <div class="hint">미리보기: 펜·형광펜 선과 기호 (형광펜은 선이 더 굵게 보입니다)</div>
+  </div>
   <!-- 항상 보이는 막대 -->
   <div id="bar">
     <button id="toggleTop">▲ 도구 접기</button>
@@ -93,7 +110,27 @@
         <span class="caption">선택한 마디</span>
         <button id="delBtn">삭제</button>
         <button id="mergeBtn">앞과 합치기</button>
-        <button id="undoBtn">실행취소</button>
+      </div>
+      <div class="section">
+        <span class="caption">실행</span>
+        <button id="undoBtn">실행취소 ⌘Z</button>
+        <button id="redoBtn">다시실행 ⇧⌘Z</button>
+      </div>
+      <div class="section">
+        <span class="caption">필기</span>
+        <button data-tool="pen">펜</button>
+        <button data-tool="hi">형광펜</button>
+        <button data-tool="erase">지우개</button>
+        <button data-tool="stamp">기호</button>
+        <select id="stampSel">
+          <option>p</option><option>pp</option><option>mp</option><option>mf</option>
+          <option>f</option><option>ff</option><option>cresc.</option><option>dim.</option>
+          <option>.</option><option>&gt;</option><option>1</option><option>2</option>
+          <option>3</option><option>4</option><option>5</option>
+        </select>
+        <button id="inkSet">⚙ 색·굵기·불투명도</button>
+        <button id="smaller">기호 작게 −</button>
+        <button id="bigger">기호 크게 +</button>
       </div>
     </div>
 
@@ -331,7 +368,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs
    ============================================================ */
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d'), ov = $('ov'), info = $('info');
-const APP_VERSION = 'v4.5 · 2026-11-30 21:55';
+const APP_VERSION = 'v4.7 · 2026-11-30 22:30';
 $('ver').textContent = '버전 ' + APP_VERSION;
 let tapStart = null;   // 탭 방식 마디 추가: 시작점
 const STORE = 'sheet-marks-v3:';
@@ -340,6 +377,10 @@ const HELP = {
   select: '선택: 마디를 클릭하면 빨갛게 선택됩니다. 삭제·합치기는 선택한 마디에 적용됩니다.',
   split:  '나누기: 마디 안의 원하는 지점을 클릭하면 그 자리에서 마디가 둘로 나뉩니다.',
   add:    '마디 추가: 빈 영역을 드래그하면 새 마디 하나가 만들어집니다.',
+  pen:    '펜: 드래그해서 그립니다. 색·불투명도·굵기는 아래에서 고릅니다.',
+  hi:     '형광펜: 드래그해서 굵게 칠합니다. 불투명도를 낮추면 글씨가 잘 보입니다.',
+  erase:  '지우개: 지울 필기 위를 드래그합니다. 마디는 지워지지 않습니다.',
+  stamp:  '기호: 누른 자리에 기호를 놓습니다. 놓은 기호를 누르면 선택되고, 기호 크게/작게 버튼으로 크기를 바꿉니다.',
   row:    '줄 지정: 악보의 한 줄을 드래그로 감싸면, 그 안의 마디선을 찾아 마디를 자동으로 나눕니다.',
   rs:     '도돌이 시작: 반복이 시작되는 마디를 클릭합니다. 다시 누르면 꺼집니다.',
   re:     '도돌이 끝: 반복이 끝나는 마디를 클릭합니다. 재생 시 시작 지점으로 돌아가 한 번 더 연주합니다.',
@@ -350,6 +391,9 @@ const HELP = {
 let pdf = null, key = '', pageNum = 1, W = 0, H = 0;
 let marks = [];                 // [{p,x,y,xe,ye, rs?,re?,v?}] 읽는 순서
 let history = [];
+let redoStack = [];
+let annSel = null;             // 선택된 기호
+let ann = [];                  // 필기: [{p,t:'pen'|'hi'|'txt',c,a,w?,pts?,x?,y?,s?}] 좌표는 0~1
 let mode = 'edit';
 let tool = 'select';
 let selected = null;
@@ -362,8 +406,22 @@ let actx = null;
 const segCache = {};
 
 const boxOf = m => ({ x: m.x, y: m.y, w: m.xe - m.x, h: m.ye - m.y });
-const save = () => { if (key) localStorage.setItem(STORE + key, JSON.stringify(marks)); };
-const snapshot = () => { history.push(JSON.stringify(marks)); if (history.length > 100) history.shift(); };
+const ANN_STORE = 'sheet-ann-v1:';
+const save = () => {
+  if (!key) return;
+  localStorage.setItem(STORE + key, JSON.stringify(marks));
+  localStorage.setItem(ANN_STORE + key, JSON.stringify(ann));
+};
+// 실행취소/다시실행: 마디와 필기를 함께 기록
+const stateStr = () => JSON.stringify({ m: marks, a: ann });
+const snapshot = () => { history.push(stateStr()); if (history.length > 100) history.shift(); redoStack = []; };
+function restoreState(str) {
+  const st = JSON.parse(str);
+  marks = st.m; ann = st.a || []; selected = null; annSel = null;
+  sortMarks(); save(); afterEdit();
+}
+function undo() { if (!history.length) return; redoStack.push(stateStr()); restoreState(history.pop()); }
+function redo() { if (!redoStack.length) return; history.push(stateStr()); restoreState(redoStack.pop()); }
 function place(el, b) {
   el.style.left = b.x * W + 'px'; el.style.top = b.y * H + 'px';
   el.style.width = b.w * W + 'px'; el.style.height = b.h * H + 'px';
@@ -396,12 +454,14 @@ async function extractAll() {
 async function openPdf(file) {
   pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
   key = file.name;
-  pageNum = 1; history = []; selected = null; running = false;
+  pageNum = 1; history = []; redoStack = []; selected = null; running = false;
   baseBeats = 0; curMeasure = -1; curPos = -1;
   for (const k in segCache) delete segCache[k];
   const saved = localStorage.getItem(STORE + key);
   info.textContent = '마디 추출 중...';
   marks = saved ? JSON.parse(saved) : await extractAll();
+  const savedAnn = localStorage.getItem(ANN_STORE + key);
+  ann = savedAnn ? JSON.parse(savedAnn) : [];
   sortMarks(); save();
   $('empty').hidden = true; $('stage').hidden = false;
   ['reextract', 'exportBtn', 'importBtn', 'modeBtn', 'pager'].forEach(id => $(id).hidden = false);
@@ -429,17 +489,63 @@ async function renderPage() {
   drawOverlay();
 }
 
+const INK = new Set(['pen', 'hi', 'erase']);   // 드래그로 그리는 필기 도구
 /* 악보 위 터치 동작: 마디 추가/줄 지정 중에는 손가락 드래그가 스크롤로 빼앗기지 않도록 막고,
    그 밖에서는 위아래 스크롤을 허용 (스크롤하려면 선택 도구로 바꾸기) */
 function applyTouchAction() {
-  const dragging = mode === 'edit' && (tool === 'add' || tool === 'row');
+  const dragging = mode === 'edit' && (tool === 'add' || tool === 'row' || INK.has(tool) || tool === 'stamp');
   ov.style.touchAction = dragging ? 'none' : 'pan-y';
+}
+
+/* 필기 그림 (SVG). 좌표는 0~1을 현재 쪽 크기에 맞춰 펼침 */
+function makeAnnSvg() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.id = 'annSvg';
+  svg.setAttribute('width', W); svg.setAttribute('height', H);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
+  ann.forEach(it => {
+    if (it.p !== pageNum) return;
+    if (it.t === 'txt') {
+      const t = document.createElementNS(NS, 'text');
+      t.setAttribute('x', (it.x * W).toFixed(1)); t.setAttribute('y', (it.y * H).toFixed(1));
+      t.setAttribute('font-size', (0.035 * W * (it.z || 1)).toFixed(1)); t.setAttribute('font-weight', 'bold');
+      t.setAttribute('font-family', 'serif');
+      t.setAttribute('fill', it.c); t.setAttribute('fill-opacity', it.a);
+      t.textContent = it.s;
+      svg.appendChild(t);
+      if (it === annSel) {
+        const ring = document.createElementNS(NS, 'circle');
+        ring.setAttribute('cx', (it.x * W).toFixed(1));
+        ring.setAttribute('cy', (it.y * H - 0.0175 * W * (it.z || 1)).toFixed(1));
+        ring.setAttribute('r', (0.03 * W * (it.z || 1) + 4).toFixed(1));
+        ring.setAttribute('fill', 'none'); ring.setAttribute('stroke', '#e00');
+        ring.setAttribute('stroke-width', '2'); ring.setAttribute('stroke-dasharray', '4 3');
+        svg.appendChild(ring);
+      }
+      return;
+    }
+    const pl = document.createElementNS(NS, 'polyline');
+    pl.setAttribute('points', it.pts.map(([x, y]) => (x * W).toFixed(1) + ',' + (y * H).toFixed(1)).join(' '));
+    pl.setAttribute('fill', 'none'); pl.setAttribute('stroke', it.c);
+    pl.setAttribute('stroke-opacity', it.a); pl.setAttribute('stroke-width', (it.w * W).toFixed(2));
+    pl.setAttribute('stroke-linecap', 'round'); pl.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(pl);
+  });
+  return svg;
+}
+function drawAnn() {
+  const old = ov.querySelector('#annSvg');
+  const fresh = makeAnnSvg();
+  if (old) old.replaceWith(fresh); else ov.prepend(fresh);
 }
 
 function drawOverlay() {
   applyTouchAction();
   ov.innerHTML = '';
   ov.style.width = W + 'px'; ov.style.height = H + 'px';
+  ov.appendChild(makeAnnSvg());
   if (mode === 'edit') {
     marks.forEach((m, k) => {
       if (m.p !== pageNum) return;
@@ -537,6 +643,59 @@ function norm(e) {
   return [(e.clientX - r.left) / W, (e.clientY - r.top) / H];
 }
 
+/* ---- 필기 ---- */
+let inkDraw = false, curInk = null, eraseHit = false;
+function inkStart(x, y) {
+  if (!W) return;
+  snapshot(); inkDraw = true; eraseHit = false;
+  if (tool === 'erase') { eraseAt(x, y); return; }
+  const hi = tool === 'hi';
+  curInk = { p: pageNum, t: hi ? 'hi' : 'pen', c: $('annColor').value, a: $('annAlpha').value / 100,
+             w: strokePx(hi) / W, pts: [[x, y], [x + 0.0001, y + 0.0001]] };
+  ann.push(curInk); drawAnn();
+}
+function inkMove(x, y) {
+  if (tool === 'erase') { eraseAt(x, y); return; }
+  if (!curInk) return;
+  curInk.pts.push([x, y]); drawAnn();
+}
+function inkEnd() {
+  inkDraw = false; curInk = null;
+  if (tool === 'erase' && !eraseHit) history.pop();   // 아무것도 안 지웠으면 기록 취소
+  eraseHit = false; save(); drawAnn();
+}
+function hitInk(it, x, y) {
+  const near = (px, py, r) => Math.hypot((px - x) * W, (py - y) * H) < r;
+  if (it.t === 'txt') return near(it.x, it.y, 18);
+  return it.pts.some(([px, py]) => near(px, py, 12 + it.w * W / 2));
+}
+function eraseAt(x, y) {
+  const before = ann.length;
+  ann = ann.filter(it => !(it.p === pageNum && hitInk(it, x, y)));
+  if (ann.length !== before) { eraseHit = true; drawAnn(); }
+}
+function strokePx(hi) { const v = +$('annSize').value; return hi ? 4 + v : v; }
+function placeStamp(x, y) {
+  snapshot();
+  ann.push({ p: pageNum, t: 'txt', c: $('annColor').value, a: $('annAlpha').value / 100, x, y,
+             s: $('stampSel').value, z: +$('stampSize').value / 100 });
+  save(); drawAnn();
+}
+function stampAt(x, y) {
+  for (let i = ann.length - 1; i >= 0; i--) {
+    const it = ann[i];
+    if (it.p !== pageNum || it.t !== 'txt') continue;
+    if (Math.hypot((it.x - x) * W, (it.y - y) * H) < 0.03 * W * (it.z || 1) + 8) return it;
+  }
+  return null;
+}
+function scaleStamp(f) {
+  if (!annSel) { info.textContent = '먼저 놓은 기호를 눌러서 고르세요'; return; }
+  snapshot();
+  annSel.z = Math.min(4, Math.max(0.3, (annSel.z || 1) * f));
+  save(); drawAnn();
+}
+
 /* 탭 방식: 시작 지점을 탭하고, 끝 지점을 탭하면 마디가 생김 (드래그가 어려운 태블릿용) */
 function tapAdd(x, y) {
   if (!tapStart) {
@@ -553,17 +712,20 @@ function tapAdd(x, y) {
 ov.addEventListener('pointerdown', e => {
   if (mode !== 'edit' || !W) return;
   pointerStart = norm(e);
+  if (INK.has(tool)) inkStart(pointerStart[0], pointerStart[1]);
   // 손가락이 overlay 밖으로 나가도 이동 이벤트를 계속 받도록 포인터 고정 (사파리 대응)
   try { ov.setPointerCapture(e.pointerId); } catch (err) {}
 });
 
 // 사파리가 스크롤 등으로 터치를 가져가면 pointerup 대신 pointercancel이 옴 → 드래그 상태 정리
 ov.addEventListener('pointercancel', () => {
+  if (inkDraw) inkEnd();
   pointerStart = null;
   if (dragEl) { dragEl.remove(); dragEl = null; }
 });
 
 ov.addEventListener('pointermove', e => {
+  if (inkDraw) { const [x, y] = norm(e); inkMove(x, y); return; }
   if (!pointerStart || (tool !== 'add' && tool !== 'row')) return;
   const [x, y] = norm(e);
   if (!dragEl) { dragEl = document.createElement('div'); dragEl.className = 'drag'; ov.appendChild(dragEl); }
@@ -572,6 +734,7 @@ ov.addEventListener('pointermove', e => {
 });
 
 ov.addEventListener('pointerup', e => {
+  if (inkDraw) { pointerStart = null; inkEnd(); return; }
   if (!pointerStart || mode !== 'edit') return;
   const [x, y] = norm(e);
   const [sx, sy] = pointerStart;
@@ -579,6 +742,12 @@ ov.addEventListener('pointerup', e => {
   if (dragEl) { dragEl.remove(); dragEl = null; }
   const moved = Math.abs(x - sx) > 0.005 || Math.abs(y - sy) > 0.005;
   const big = Math.abs(x - sx) > 0.01 && Math.abs(y - sy) > 0.01;
+  if (tool === 'stamp') {
+    if (moved) return;
+    const hitS = stampAt(x, y);
+    if (hitS) { annSel = annSel === hitS ? null : hitS; drawAnn(); return; }
+    annSel = null; placeStamp(x, y); return;
+  }
   if (tool === 'add') {
     if (moved && big) addBox(sx, sy, x, y);
     else if (!moved) tapAdd(x, y);
@@ -596,7 +765,7 @@ ov.addEventListener('pointerup', e => {
 });
 
 function setTool(t) {
-  tool = t; tapStart = null; applyTouchAction();
+  tool = t; tapStart = null; annSel = null; applyTouchAction(); updatePreview();
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   $('help').textContent = HELP[t] || '';
   if (mode === 'edit') updateInfo();
@@ -611,20 +780,68 @@ function setTopCollapsed(c) {
   try { localStorage.setItem('sheet-top-collapsed', c ? '1' : '0'); } catch (e) {}
 }
 $('toggleTop').onclick = () => setTopCollapsed(!$('topBody').hidden);
+
+/* ---- 필기 설정 패널: 값 확인용 미리보기 + 기억 ---- */
+const INK_IDS = ['annColor', 'annAlpha', 'annSize', 'stampSize'];
+function loadInkSettings() {
+  try {
+    const st = JSON.parse(localStorage.getItem('sheet-ink-v1') || 'null');
+    if (!st) return;
+    $('annColor').value = st.c; $('annAlpha').value = st.a; $('annSize').value = st.s; $('stampSize').value = st.z;
+  } catch (e) {}
+}
+function saveInkSettings() {
+  try {
+    localStorage.setItem('sheet-ink-v1', JSON.stringify({
+      c: $('annColor').value, a: $('annAlpha').value, s: $('annSize').value, z: $('stampSize').value }));
+  } catch (e) {}
+}
+function updatePreview() {
+  if (!$('inkPrev')) return;
+  const c = $('annColor').value, a = $('annAlpha').value / 100;
+  const hi = tool === 'hi', w = strokePx(hi), z = +$('stampSize').value / 100;
+  $('alphaVal').textContent = Math.round(a * 100) + '%';
+  $('sizeVal').textContent = w + 'px';
+  $('stampVal').textContent = Math.round(z * 100) + '%';
+  $('inkPrev').innerHTML =
+    `<polyline points="14,44 70,26 124,46 176,28" fill="none" stroke="${c}" stroke-opacity="${a}" ` +
+    `stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<text x="186" y="50" font-size="${(28 * z).toFixed(1)}" font-weight="bold" font-family="serif" ` +
+    `fill="${c}" fill-opacity="${a}">${$('stampSel').value}</text>`;
+}
+INK_IDS.forEach(id => $(id).addEventListener('input', () => { updatePreview(); saveInkSettings(); }));
+$('stampSel').addEventListener('change', updatePreview);
+$('inkSet').onclick = () => {
+  const p = $('inkPop');
+  if (!p.hidden) { p.hidden = true; return; }
+  const r = $('inkSet').getBoundingClientRect();
+  p.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 316)) + 'px';
+  p.style.top = (r.bottom + 6) + 'px';
+  p.hidden = false; updatePreview();
+};
+document.addEventListener('pointerdown', e => {
+  const p = $('inkPop');
+  if (!p.hidden && !p.contains(e.target) && e.target !== $('inkSet')) p.hidden = true;
+});
+$('bigger').onclick = () => scaleStamp(1.2);
+$('smaller').onclick = () => scaleStamp(1 / 1.2);
+loadInkSettings();
 setTopCollapsed(false);
 try { if (localStorage.getItem('sheet-top-collapsed') === '1') setTopCollapsed(true); } catch (e) {}
 $('mergeBtn').onclick = mergeWithPrev;
-$('undoBtn').onclick = () => {
-  if (!history.length) return;
-  marks = JSON.parse(history.pop()); selected = null; sortMarks(); save(); afterEdit();
-};
+$('undoBtn').onclick = undo;
+$('redoBtn').onclick = redo;
 
 document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
+    if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); return; }
+  }
   if (e.target.tagName === 'INPUT') return;
   if (mode === 'edit') {
     if (e.key === 'Escape') setTool('select');
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
-    else if (e.ctrlKey && e.key === 'z') { e.preventDefault(); $('undoBtn').click(); }
     return;
   }
   if (e.code === 'Space') { e.preventDefault(); toggle(); }
