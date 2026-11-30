@@ -59,7 +59,7 @@
     <div class="r"><span class="lbl">색</span><input type="color" id="annColor" value="#e60000"></div>
     <div class="r"><span class="lbl">불투명도</span><input type="range" id="annAlpha" min="10" max="100" value="100"><span class="val" id="alphaVal">100%</span></div>
     <div class="r"><span class="lbl">굵기</span><input type="range" id="annSize" min="1" max="12" value="3"><span class="val" id="sizeVal">3px</span></div>
-    <div class="r"><span class="lbl">기호 크기</span><input type="range" id="stampSize" min="50" max="200" step="10" value="100"><span class="val" id="stampVal">100%</span></div>
+    <div class="r"><span class="lbl">기호 크기</span><input type="range" id="stampSize" min="40" max="200" step="10" value="100"><span class="val" id="stampVal">100%</span></div>
     <svg id="inkPrev" width="276" height="70" viewBox="0 0 276 70"></svg>
     <div class="hint">미리보기: 펜·형광펜 선과 기호 (형광펜은 선이 더 굵게 보입니다)</div>
   </div>
@@ -368,7 +368,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs
    ============================================================ */
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d'), ov = $('ov'), info = $('info');
-const APP_VERSION = 'v4.7 · 2026-11-30 22:30';
+const APP_VERSION = 'v4.8 · 2026-11-30 22:35';
 $('ver').textContent = '버전 ' + APP_VERSION;
 let tapStart = null;   // 탭 방식 마디 추가: 시작점
 const STORE = 'sheet-marks-v3:';
@@ -510,7 +510,7 @@ function makeAnnSvg() {
     if (it.t === 'txt') {
       const t = document.createElementNS(NS, 'text');
       t.setAttribute('x', (it.x * W).toFixed(1)); t.setAttribute('y', (it.y * H).toFixed(1));
-      t.setAttribute('font-size', (0.035 * W * (it.z || 1)).toFixed(1)); t.setAttribute('font-weight', 'bold');
+      t.setAttribute('font-size', (0.018 * W * (it.z || 1)).toFixed(1)); t.setAttribute('font-weight', 'bold');
       t.setAttribute('font-family', 'serif');
       t.setAttribute('fill', it.c); t.setAttribute('fill-opacity', it.a);
       t.textContent = it.s;
@@ -518,8 +518,8 @@ function makeAnnSvg() {
       if (it === annSel) {
         const ring = document.createElementNS(NS, 'circle');
         ring.setAttribute('cx', (it.x * W).toFixed(1));
-        ring.setAttribute('cy', (it.y * H - 0.0175 * W * (it.z || 1)).toFixed(1));
-        ring.setAttribute('r', (0.03 * W * (it.z || 1) + 4).toFixed(1));
+        ring.setAttribute('cy', (it.y * H - 0.009 * W * (it.z || 1)).toFixed(1));
+        ring.setAttribute('r', (0.02 * W * (it.z || 1) + 4).toFixed(1));
         ring.setAttribute('fill', 'none'); ring.setAttribute('stroke', '#e00');
         ring.setAttribute('stroke-width', '2'); ring.setAttribute('stroke-dasharray', '4 3');
         svg.appendChild(ring);
@@ -685,7 +685,7 @@ function stampAt(x, y) {
   for (let i = ann.length - 1; i >= 0; i--) {
     const it = ann[i];
     if (it.p !== pageNum || it.t !== 'txt') continue;
-    if (Math.hypot((it.x - x) * W, (it.y - y) * H) < 0.03 * W * (it.z || 1) + 8) return it;
+    if (Math.hypot((it.x - x) * W, (it.y - y) * H) < 0.02 * W * (it.z || 1) + 8) return it;
   }
   return null;
 }
@@ -806,7 +806,7 @@ function updatePreview() {
   $('inkPrev').innerHTML =
     `<polyline points="14,44 70,26 124,46 176,28" fill="none" stroke="${c}" stroke-opacity="${a}" ` +
     `stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>` +
-    `<text x="186" y="50" font-size="${(28 * z).toFixed(1)}" font-weight="bold" font-family="serif" ` +
+    `<text x="186" y="50" font-size="${(14 * z).toFixed(1)}" font-weight="bold" font-family="serif" ` +
     `fill="${c}" fill-opacity="${a}">${$('stampSel').value}</text>`;
 }
 INK_IDS.forEach(id => $(id).addEventListener('input', () => { updatePreview(); saveInkSettings(); }));
